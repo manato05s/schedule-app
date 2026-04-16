@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>回答 - 予定調整</title>
+  <link rel="stylesheet" href="style.css">
+  <style>
+    .vote-container { margin-bottom: 1.5rem; }
+    .global-bulk {
+      display: flex;
+      gap: .5rem;
+      align-items: center;
+      flex-wrap: wrap;
+      margin-bottom: 1rem;
+    }
+    .global-bulk-label { font-size: .82rem; color: var(--gray-500); margin-right: .3rem; }
+    .global-btn {
+      padding: .35rem .9rem;
+      border-radius: var(--radius);
+      border: 1.5px solid;
+      background: white;
+      font-weight: 700;
+      font-size: .9rem;
+      cursor: pointer;
+      transition: all .15s;
+    }
+    .global-btn-ok { border-color: var(--ok); color: var(--ok); }
+    .global-btn-ok:hover { background: var(--ok); color: white; }
+    .global-btn-maybe { border-color: var(--maybe); color: var(--maybe); }
+    .global-btn-maybe:hover { background: var(--maybe); color: white; }
+    .global-btn-no { border-color: var(--no); color: var(--no); }
+    .global-btn-no:hover { background: var(--no); color: white; }
+  </style>
+</head>
+<body>
+<header class="header">
+  <div class="header-inner">
+    <a href="#" id="back-link" class="header-back">‹ グループ</a>
+    <div class="header-title" id="header-title">回答</div>
+  </div>
+</header>
+
+<main class="container" id="main">
+  <div class="loading"><div class="spinner"></div> 読み込み中...</div>
+</main>
+
+<script src="utils.js"></script>
+<script>
+  const eventId = getParam('eventId');
+  let event = null;
+  let answers = {};   // { slotKey: '○'|'△'|'×' }
+  let memberName = '';
+  let memberId = '';
+
+  function escHtml(s) {
+    return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  }
+
+  async function init() {
+    if (!eventId) { location.href = '/'; return; }
+    try {
+      event = await API.getEvent(eventId);
+      document.title = event.title + ' - 回答';
+      document.getElementById('header-title').textContent = event.title;
+      document.getElementById('back-link').href = `group.html?id=${event.groupId}`;
+
+      // Auto-fill member info from localStorage
+      const mem = Storage.getMembership(event.groupId);
+      if (mem) {
+        memberName = mem.memberName;
+        memberId = mem.memberId;
+        // Pre-fill existing answers if any
+        const existing = event.responses.find(r => r.memberName === mem.memberName);
+        if (existing) answers = { ...existing.answers };
+      }
+
+      render();
+    } catch(e) {
+      document.getElementById('main').innerHTML = `
+        <div class="empty">
+          <div class="empty-icon">😕</div>
+          <div class="empty-text">イベントが見つかりません</div>
+          <a href="/" class="btn btn-primary" style="margin-top:1rem;">ホームへ戻る</a>
+        </div>`;
+    }
+  }
+
+  function getSlotKeysForDate(date) {
+    const slots = getSlots(event);
+    return slots.map(s => makeSlotKey(date, s));
+  }
+
+  function getAllSlotKeysForSlot(slot) {
+    return event.dates.map(d => makeSlotKey(d, slot));
+  }
+
+  function setAnswer(key, val) {
+    answers[key] = val;
+    renderCell(key);
+  }
+
+  function setAnswersForDate(date, val) {
+    getSlotKeysForDate(date).forEach(k => setAnswer(k, val));
+  }
+
+  function setAnswersForSlot(slot, val) {
+    getAllSlotKeysForSlot(slot).forEach(k => setAnswer(k, val));
+  }
+
+  function setAllAnswers(val) {
+    event.dates.forEach(d => getSlotKeysForDate(d).forEach(k => setAnswer(k, val)));
+  }
+
+  function renderCell(key) {
+    const cell = document.getElementById(`cell-${CSS.escape(key)}`);
+    if (!cell) return;
+    const val = answers[key] || null;
+    cell.querySelectorAll('.cell-btn').forEach(btn => {
+      btn.className = 'cell-btn';
+      const bval = btn.dataset.val;
+      if (bval === '○' && val === '○') btn.classList.add('sel-ok');
+      if (bval === '△' && val === '△') btn.classList.add('sel-maybe');
+      if (bval === '×' && val === '×') btn.classList.add('sel-no');
+    });
+  }
+
+  function buildCellHtml(key) {
+    return `
+      <div class="cell-btns" id="cell-${key}">
+        <button class="cell-btn" data-val="○" onclick="setAnswer('${key}','○')">○</button>
+        <button class="cell-btn" data-val="△" onclick="setAnswer('${key}','△')">△</button>
+        <button class="cell-btn" data-val="×" onclick="setAnswer('${key}','×')">×</button>
+      </div>`;
+  }
+
+  function buildBulkRowHtml(date) {
+    return `
+      <div class="bulk-btns">
+        <button class="bulk-btn bulk-btn-ok" onclick="setAnswersForDate('${date}','○')">○</button>
+        <button class="bulk-btn bulk-btn-maybe" onclick="setAnswersForDate('${date}','△')">△</button>
+        <button class="bulk-btn bulk-btn-no" onclick="setAnswersForDate('${date}','×')">×</button>
+      </div>`;
+  }
+
+  function buildBulkColHtml(slot) {
+    const slotStr = slot === null ? 'null' : slot;
+    return `
+      <div class="bulk-btns">
+        <button class="bulk-btn bulk-btn-ok" onclick="setAnswersForSlot(${slot === null ? 'null' : `'${slot}'`},'○')">○</button>
+        <button class="bulk-btn bulk-btn-maybe" onclick="setAnswersForSlot(${slot === null ? 'null' : `'${slot}'`},'△')">△</button>
+        <button class="bulk-btn bulk-btn-no" onclick="setAnswersForSlot(${slot === null ? 'null' : `'${slot}'`},'×')">×</button>
+      </div>`;
+  }
+
+  function render() {
+    const slots = getSlots(event);
+    const isAllday = event.slotType === 'allday';
+    const deadlinePassed = isDeadlinePassed(event.deadline);
+
+    let deadlineHtml = '';
+    if (event.deadline) {
+      if (deadlinePassed) {
+        deadlineHtml = `<div class="alert alert-danger">⏰ この回答の締め切りは ${event.deadline} で終了しました</div>`;
+      } else if (isDeadlineSoon(event.deadline)) {
+        deadlineHtml = `<div class="alert alert-warning">⚠️ 締め切りは ${event.deadline} です（まもなく終了）</div>`;
+      } else {
+        deadlineHtml = `<div class="alert alert-info">📅 回答締め切り: ${event.deadline}</div>`;
+      }
+    }
+
+    // Build table
+    // Header row
+    let tableHtml = `<table class="vote-table"><thead><tr>
+      <th style="min-width:80px;">日程</th>`;
+    if (!isAllday) {
+      slots.forEach(s => {
+        tableHtml += `<th>${formatSlot(event.slotType, s)}</th>`;
+      });
+    } else {
+      tableHtml += `<th>回答</th>`;
+    }
+    tableHtml += `<th class="bulk-header">一括</th></tr>`;
+
+    // Bulk column row (bottom) - only for multi-slot
+    if (!isAllday) {
+      tableHtml += `<tr><td class="vote-table-bulk-label" style="background:var(--primary-light);font-size:.78rem;color:var(--primary-dark);font-weight:600;text-align:left;padding-left:.7rem;">列一括</td>`;
+      slots.forEach(s => {
+        tableHtml += `<td class="bulk-row-cell">${buildBulkColHtml(s)}</td>`;
+      });
+      tableHtml += `<td class="bulk-row-cell"></td></tr>`;
+    }
+
+    tableHtml += `</thead><tbody>`;
+
+    // Date rows
+    event.dates.forEach(date => {
+      tableHtml += `<tr><td class="date-cell">${formatDate(date)}</td>`;
+      if (isAllday) {
+        const key = makeSlotKey(date, null);
+        tableHtml += `<td>${buildCellHtml(key)}</td>`;
+        tableHtml += `<td class="bulk-row-cell" style="width:80px;">${buildBulkRowHtml(date)}</td>`;
+      } else {
+        slots.forEach(s => {
+          const key = makeSlotKey(date, s);
+          tableHtml += `<td>${buildCellHtml(key)}</td>`;
+        });
+        tableHtml += `<td class="bulk-row-cell" style="width:80px;">${buildBulkRowHtml(date)}</td>`;
+      }
+      tableHtml += `</tr>`;
+    });
+
+    tableHtml += `</tbody></table>`;
+
+    // Name input (show even for members so they can change display name if needed)
+    const nameInputHtml = `
+      <div class="form-group">
+        <label class="form-label">あなたの名前 <span class="required">*</span></label>
+        <input type="text" id="member-name" class="form-input" style="max-width:250px;"
+          value="${escHtml(memberName)}" placeholder="例: 田中">
+      </div>
+    `;
+
+    const resultLink = `<a href="result.html?eventId=${eventId}" class="btn btn-secondary btn-sm">集計を見る</a>`;
+
+    document.getElementById('main').innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem;margin-bottom:.7rem;">
+        <div>
+          <h2 style="font-size:1.2rem;font-weight:700;">${escHtml(event.title)}</h2>
+          ${event.description ? `<p style="color:var(--gray-500);font-size:.875rem;margin-top:.2rem;">${escHtml(event.description)}</p>` : ''}
+        </div>
+        ${resultLink}
+      </div>
+
+      ${deadlineHtml}
+
+      ${deadlinePassed ? `<div class="empty"><div class="empty-icon">🔒</div><div class="empty-text">締め切りが終了したため回答できません</div></div>` : `
+        <div class="card vote-container">
+          ${nameInputHtml}
+
+          <div class="global-bulk">
+            <span class="global-bulk-label">全て一括:</span>
+            <button class="global-btn global-btn-ok" onclick="setAllAnswers('○')">全て ○</button>
+            <button class="global-btn global-btn-maybe" onclick="setAllAnswers('△')">全て △</button>
+            <button class="global-btn global-btn-no" onclick="setAllAnswers('×')">全て ×</button>
+          </div>
+
+          <div class="vote-wrap">
+            ${tableHtml}
+          </div>
+
+          <div style="font-size:.78rem;color:var(--gray-400);margin-top:.7rem;">
+            ← 横にスクロールできます ／ 縦の「列一括」で時間帯ごと、横の「一括」で日付ごとに一括選択
+          </div>
+        </div>
+
+        <div id="error-msg" class="error-msg"></div>
+        <button class="btn btn-primary btn-lg btn-block" onclick="submitVote()" id="submit-btn">
+          回答を送信する
+        </button>
+      `}
+    `;
+
+    // Apply existing answers to cells
+    Object.keys(answers).forEach(k => renderCell(k));
+
+    // Update name input listener
+    document.getElementById('member-name')?.addEventListener('input', function() {
+      memberName = this.value.trim();
+    });
+  }
+
+  async function submitVote() {
+    const nameEl = document.getElementById('member-name');
+    memberName = nameEl ? nameEl.value.trim() : memberName;
+    if (!memberName) { showError('名前を入力してください'); return; }
+
+    const slots = getSlots(event);
+    const allKeys = [];
+    event.dates.forEach(d => slots.forEach(s => allKeys.push(makeSlotKey(d, s))));
+    const unanswered = allKeys.filter(k => !answers[k]);
+    if (unanswered.length > 0 && !confirm(`${unanswered.length}個の日程が未回答です。このまま送信しますか？`)) return;
+
+    try {
+      const btn = document.getElementById('submit-btn');
+      btn.disabled = true;
+      btn.textContent = '送信中...';
+      await API.vote(eventId, memberId, memberName, answers);
+
+      // Update membership name if changed
+      const mem = Storage.getMembership(event.groupId);
+      if (mem) Storage.saveGroup(event.groupId, mem.memberId, memberName, mem.groupName);
+
+      location.href = `result.html?eventId=${eventId}`;
+    } catch(e) {
+      showError(e.message);
+      const btn = document.getElementById('submit-btn');
+      btn.disabled = false;
+      btn.textContent = '回答を送信する';
+    }
+  }
+
+  init();
+</script>
+</body>
+</html>

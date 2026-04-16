@@ -1,0 +1,13 @@
+{
+  "name": "schedule-app",
+  "version": "1.0.0",
+  "description": "複数人での予定調整アプリ",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.18.2",
+    "uuid": "^9.0.0"
+  }
+}

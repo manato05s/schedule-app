@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>イベント作成 - 予定調整</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="header">
+  <div class="header-inner">
+    <a href="#" class="header-back" id="back-link">‹ グループ</a>
+    <div class="header-title">イベント作成</div>
+  </div>
+</header>
+
+<main class="container-sm">
+  <div id="error-msg" class="error-msg"></div>
+
+  <!-- Title -->
+  <div class="card">
+    <div class="form-group" style="margin-bottom:.8rem;">
+      <label class="form-label">イベント名 <span class="required">*</span></label>
+      <input type="text" id="title" class="form-input" placeholder="例: 飲み会、ランチ会、合宿">
+    </div>
+    <div class="form-group" style="margin-bottom:.8rem;">
+      <label class="form-label">説明（任意）</label>
+      <textarea id="description" class="form-textarea" rows="2" placeholder="場所や備考など"></textarea>
+    </div>
+    <div class="form-group" style="margin-bottom:0;">
+      <label class="form-label">回答締め切り（任意）</label>
+      <input type="date" id="deadline" class="form-input" style="max-width:200px;">
+    </div>
+  </div>
+
+  <!-- Slot Type -->
+  <div class="card">
+    <div class="card-title">⏰ 時間帯の設定</div>
+    <div class="slot-type-cards">
+      <div class="slot-type-card selected" onclick="selectSlotType('allday')" id="type-allday">
+        <div class="icon">📆</div>
+        <div class="label">終日</div>
+      </div>
+      <div class="slot-type-card" onclick="selectSlotType('preset')" id="type-preset">
+        <div class="icon">🕐</div>
+        <div class="label">時間帯</div>
+      </div>
+      <div class="slot-type-card" onclick="selectSlotType('custom')" id="type-custom">
+        <div class="icon">⏱️</div>
+        <div class="label">時間指定</div>
+      </div>
+    </div>
+    <div id="slot-type-desc" style="margin-top:.8rem;font-size:.82rem;color:var(--gray-500);">
+      日付だけで調整します（時間帯なし）
+    </div>
+
+    <!-- Preset slots -->
+    <div id="preset-options" style="display:none;margin-top:1rem;">
+      <div class="form-label" style="margin-bottom:.6rem;">表示する時間帯</div>
+      <div class="preset-checkboxes">
+        <label class="preset-check">
+          <input type="checkbox" id="slot-morning" checked> 朝 (Morning)
+        </label>
+        <label class="preset-check">
+          <input type="checkbox" id="slot-lunch" checked> 昼 (Lunch)
+        </label>
+        <label class="preset-check">
+          <input type="checkbox" id="slot-dinner" checked> 夜 (Dinner)
+        </label>
+      </div>
+    </div>
+
+    <!-- Custom times -->
+    <div id="custom-options" style="display:none;margin-top:1rem;">
+      <div class="form-label" style="margin-bottom:.6rem;">時間を追加</div>
+      <div class="time-tags" id="time-tags"></div>
+      <div class="time-add-row">
+        <input type="time" id="time-input" class="form-input">
+        <button class="btn btn-secondary btn-sm" onclick="addTime()">追加</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Dates -->
+  <div class="card">
+    <div class="card-title">📅 候補日程 <span class="required">*</span></div>
+    <div class="dates-grid" id="dates-grid"></div>
+    <div style="display:flex;gap:.5rem;margin-top:.7rem;align-items:center;flex-wrap:wrap;">
+      <input type="date" id="date-input" class="form-input" style="max-width:180px;">
+      <button class="btn btn-secondary btn-sm" onclick="addDate()">追加</button>
+      <button class="btn btn-secondary btn-sm" onclick="addWeek()">1週間を追加</button>
+    </div>
+  </div>
+
+  <!-- Submit -->
+  <button class="btn btn-primary btn-lg btn-block" onclick="submit()" style="margin-bottom:2rem;">
+    イベントを作成する
+  </button>
+</main>
+
+<script src="utils.js"></script>
+<script>
+  const groupId = getParam('groupId');
+  document.getElementById('back-link').href = `group.html?id=${groupId}`;
+
+  // Set default deadline to 7 days from now
+  const defaultDeadline = new Date();
+  defaultDeadline.setDate(defaultDeadline.getDate() + 7);
+
+  // Set min date to today
+  const today = new Date().toISOString().split('T')[0];
+  document.getElementById('date-input').min = today;
+  document.getElementById('deadline').min = today;
+
+  let slotType = 'allday';
+  let selectedDates = new Set();
+  let customTimes = [];
+
+  const SLOT_DESC = {
+    allday: '日付だけで調整します（時間帯なし）',
+    preset: '朝・昼・夜の時間帯で調整します',
+    custom: '特定の時刻で調整します（例: 10:00、14:30）'
+  };
+
+  function selectSlotType(type) {
+    slotType = type;
+    ['allday', 'preset', 'custom'].forEach(t => {
+      document.getElementById(`type-${t}`).classList.toggle('selected', t === type);
+    });
+    document.getElementById('slot-type-desc').textContent = SLOT_DESC[type];
+    document.getElementById('preset-options').style.display = type === 'preset' ? 'block' : 'none';
+    document.getElementById('custom-options').style.display = type === 'custom' ? 'block' : 'none';
+  }
+
+  function addTime() {
+    const val = document.getElementById('time-input').value;
+    if (!val) return;
+    if (customTimes.includes(val)) return;
+    customTimes.push(val);
+    customTimes.sort();
+    renderTimes();
+    document.getElementById('time-input').value = '';
+  }
+  function removeTime(t) {
+    customTimes = customTimes.filter(x => x !== t);
+    renderTimes();
+  }
+  function renderTimes() {
+    const container = document.getElementById('time-tags');
+    container.innerHTML = customTimes.map(t => `
+      <span class="time-tag">
+        ${t}
+        <button class="date-tag-remove" onclick="removeTime('${t}')">×</button>
+      </span>
+    `).join('');
+  }
+
+  document.getElementById('time-input').addEventListener('keydown', e => { if (e.key === 'Enter') addTime(); });
+
+  function addDate() {
+    const val = document.getElementById('date-input').value;
+    if (!val) return;
+    selectedDates.add(val);
+    renderDates();
+  }
+  function removeDate(d) {
+    selectedDates.delete(d);
+    renderDates();
+  }
+  function addWeek() {
+    const base = document.getElementById('date-input').value || today;
+    const start = new Date(base + 'T12:00:00');
+    for (let i = 0; i < 7; i++) {
+      const d = new Date(start);
+      d.setDate(d.getDate() + i);
+      selectedDates.add(d.toISOString().split('T')[0]);
+    }
+    renderDates();
+  }
+  function renderDates() {
+    const sorted = [...selectedDates].sort();
+    const container = document.getElementById('dates-grid');
+    if (!sorted.length) {
+      container.innerHTML = '<div style="color:var(--gray-400);font-size:.875rem;">日程を追加してください</div>';
+      return;
+    }
+    container.innerHTML = sorted.map(d => `
+      <span class="date-tag">
+        ${formatDate(d)}
+        <button class="date-tag-remove" onclick="removeDate('${d}')">×</button>
+      </span>
+    `).join('');
+  }
+  renderDates();
+
+  async function submit() {
+    hideError();
+    const title = document.getElementById('title').value.trim();
+    const description = document.getElementById('description').value.trim();
+    const deadline = document.getElementById('deadline').value || null;
+
+    if (!title) { showError('イベント名を入力してください'); return; }
+    if (!selectedDates.size) { showError('候補日程を1つ以上追加してください'); return; }
+
+    let presetSlots = [];
+    if (slotType === 'preset') {
+      if (document.getElementById('slot-morning').checked) presetSlots.push('morning');
+      if (document.getElementById('slot-lunch').checked) presetSlots.push('lunch');
+      if (document.getElementById('slot-dinner').checked) presetSlots.push('dinner');
+      if (!presetSlots.length) { showError('時間帯を1つ以上選択してください'); return; }
+    }
+    if (slotType === 'custom' && !customTimes.length) {
+      showError('時間を1つ以上追加してください'); return;
+    }
+
+    try {
+      const btn = document.querySelector('button[onclick="submit()"]');
+      btn.disabled = true;
+      btn.textContent = '作成中...';
+      const event = await API.createEvent({
+        groupId,
+        title,
+        description,
+        deadline,
+        slotType,
+        dates: [...selectedDates].sort(),
+        presetSlots,
+        customTimes
+      });
+      location.href = `vote.html?eventId=${event.id}`;
+    } catch(e) {
+      showError(e.message);
+      const btn = document.querySelector('button[onclick="submit()"]');
+      btn.disabled = false;
+      btn.textContent = 'イベントを作成する';
+    }
+  }
+</script>
+</body>
+</html>

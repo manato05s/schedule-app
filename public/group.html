@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>グループ - 予定調整</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="header">
+  <div class="header-inner">
+    <a href="/" class="header-back">‹ ホーム</a>
+    <div class="header-title" id="header-title">グループ</div>
+  </div>
+</header>
+
+<main class="container" id="main">
+  <div class="loading"><div class="spinner"></div> 読み込み中...</div>
+</main>
+
+<!-- Join modal (for non-members visiting via invite) -->
+<div id="join-modal" class="modal-overlay" style="display:none;">
+  <div class="modal">
+    <div class="modal-title">🔑 グループに参加</div>
+    <div id="join-error" class="error-msg"></div>
+    <div style="margin-bottom:1rem;color:var(--gray-600);font-size:.9rem;">
+      <b id="join-group-name"></b> に参加します
+    </div>
+    <div class="form-group">
+      <label class="form-label">あなたの名前 <span class="required">*</span></label>
+      <input type="text" id="join-name" class="form-input" placeholder="例: 田中">
+    </div>
+    <div class="modal-actions">
+      <a href="/" class="btn btn-secondary">キャンセル</a>
+      <button class="btn btn-primary" onclick="doJoin()">参加する</button>
+    </div>
+  </div>
+</div>
+
+<script src="utils.js"></script>
+<script>
+  const groupId = getParam('id');
+  let group = null;
+  let membership = null;
+
+  function escHtml(s) {
+    return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  }
+
+  async function init() {
+    if (!groupId) { location.href = '/'; return; }
+    try {
+      group = await API.getGroup(groupId);
+      document.getElementById('header-title').textContent = group.name;
+      document.title = group.name + ' - 予定調整';
+      membership = Storage.getMembership(groupId);
+      if (!membership) {
+        // Show join modal
+        document.getElementById('join-group-name').textContent = group.name;
+        document.getElementById('join-modal').style.display = 'flex';
+        document.getElementById('main').innerHTML = '';
+        return;
+      }
+      // Update stored group name in case it changed
+      Storage.saveGroup(group.id, membership.memberId, membership.memberName, group.name);
+      await renderPage();
+    } catch(e) {
+      document.getElementById('main').innerHTML = `
+        <div class="empty">
+          <div class="empty-icon">😕</div>
+          <div class="empty-text">グループが見つかりません</div>
+          <a href="/" class="btn btn-primary" style="margin-top:1rem;">ホームへ戻る</a>
+        </div>`;
+    }
+  }
+
+  async function renderPage() {
+    const events = await API.getGroupEvents(groupId);
+    const main = document.getElementById('main');
+
+    // Deadline status helper
+    function deadlineBadge(ev) {
+      if (!ev.deadline) return '';
+      if (isDeadlinePassed(ev.deadline)) return `<span class="deadline-badge deadline-passed">⏰ 締切済</span>`;
+      if (isDeadlineSoon(ev.deadline)) return `<span class="deadline-badge deadline-soon">⚠️ 締切間近</span>`;
+      return `<span class="deadline-badge deadline-ok">📅 ${ev.deadline}まで</span>`;
+    }
+
+    function slotTypeLabel(ev) {
+      if (ev.slotType === 'allday') return '終日';
+      if (ev.slotType === 'preset') return ev.presetSlots.map(s => ({'morning':'朝','lunch':'昼','dinner':'夜'}[s]||s)).join('・');
+      return ev.customTimes.join('・');
+    }
+
+    const eventsHtml = events.length
+      ? events.map(ev => `
+          <a href="vote.html?eventId=${ev.id}" class="event-item">
+            <div class="event-item-info">
+              <div class="event-item-title">${escHtml(ev.title)}</div>
+              <div class="event-item-meta">
+                ${ev.dates.length}日程 ／ ${slotTypeLabel(ev)} ／ ${ev.responses.length}人回答
+                ${deadlineBadge(ev) ? ' ／ ' + deadlineBadge(ev) : ''}
+              </div>
+            </div>
+            <div class="event-item-arrow">›</div>
+          </a>
+        `).join('')
+      : `<div class="empty">
+           <div class="empty-icon">📭</div>
+           <div class="empty-text">まだイベントがありません</div>
+         </div>`;
+
+    main.innerHTML = `
+      <!-- Group Info -->
+      <div class="card">
+        <div style="display:flex;align-items:flex-start;gap:1rem;flex-wrap:wrap;">
+          <div style="flex:1;">
+            <div style="font-size:1.3rem;font-weight:700;margin-bottom:.3rem;">${escHtml(group.name)}</div>
+            <div style="font-size:.875rem;color:var(--gray-500);">
+              参加中: <b>${escHtml(membership.memberName)}</b>
+            </div>
+          </div>
+          <div>
+            <div style="font-size:.75rem;color:var(--gray-500);margin-bottom:.4rem;">招待コード（メンバーに共有）</div>
+            <div class="invite-code-box">
+              <div class="invite-code">${group.inviteCode}</div>
+              <button class="copy-btn" onclick="copyCode()">コピー</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Members -->
+      <div class="card">
+        <div class="card-title">👥 メンバー (${group.members.length}人)</div>
+        <div class="member-list">
+          ${group.members.map(m => `
+            <span class="member-chip">${escHtml(m.name)}${m.id === membership.memberId ? ' (あなた)' : ''}</span>
+          `).join('')}
+        </div>
+      </div>
+
+      <!-- Events -->
+      <div class="section">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.7rem;">
+          <div class="section-title" style="margin-bottom:0;">イベント</div>
+          <a href="create.html?groupId=${groupId}" class="btn btn-primary btn-sm">＋ イベント作成</a>
+        </div>
+        ${eventsHtml}
+      </div>
+    `;
+  }
+
+  function copyCode() {
+    navigator.clipboard.writeText(group.inviteCode).then(() => {
+      const btn = document.querySelector('.copy-btn');
+      btn.textContent = 'コピー済！';
+      btn.classList.add('copied');
+      setTimeout(() => { btn.textContent = 'コピー'; btn.classList.remove('copied'); }, 2000);
+    });
+  }
+
+  async function doJoin() {
+    const name = document.getElementById('join-name').value.trim();
+    const errEl = document.getElementById('join-error');
+    errEl.style.display = 'none';
+    if (!name) { errEl.textContent = '名前を入力してください'; errEl.style.display = 'block'; return; }
+    try {
+      const { group: g, member } = await API.joinGroup(groupId, name);
+      Storage.saveGroup(g.id, member.id, member.name, g.name);
+      document.getElementById('join-modal').style.display = 'none';
+      group = g;
+      membership = Storage.getMembership(groupId);
+      await renderPage();
+    } catch(e) {
+      errEl.textContent = e.message;
+      errEl.style.display = 'block';
+    }
+  }
+
+  document.getElementById('join-name')?.addEventListener('keydown', e => { if (e.key === 'Enter') doJoin(); });
+
+  init();
+</script>
+</body>
+</html>

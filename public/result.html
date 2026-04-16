@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>集計結果 - 予定調整</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="header">
+  <div class="header-inner">
+    <a href="#" id="back-vote" class="header-back">‹ 回答</a>
+    <div class="header-title" id="header-title">集計結果</div>
+  </div>
+</header>
+
+<main class="container" id="main">
+  <div class="loading"><div class="spinner"></div> 読み込み中...</div>
+</main>
+
+<script src="utils.js"></script>
+<script>
+  const eventId = getParam('eventId');
+  let event = null;
+
+  function escHtml(s) {
+    return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  }
+
+  async function init() {
+    if (!eventId) { location.href = '/'; return; }
+    try {
+      event = await API.getEvent(eventId);
+      document.title = event.title + ' - 集計結果';
+      document.getElementById('header-title').textContent = event.title;
+      document.getElementById('back-vote').href = `vote.html?eventId=${eventId}`;
+      render();
+    } catch(e) {
+      document.getElementById('main').innerHTML = `
+        <div class="empty">
+          <div class="empty-icon">😕</div>
+          <div class="empty-text">イベントが見つかりません</div>
+          <a href="/" class="btn btn-primary" style="margin-top:1rem;">ホームへ戻る</a>
+        </div>`;
+    }
+  }
+
+  function render() {
+    const slots = getSlots(event);
+    const isAllday = event.slotType === 'allday';
+    const responses = event.responses;
+
+    // Build all slot keys ordered
+    const allKeys = [];
+    event.dates.forEach(d => slots.forEach(s => allKeys.push(makeSlotKey(d, s))));
+
+    // Count scores per slot key
+    const counts = {}; // { key: { ok: N, maybe: N, no: N, total: N } }
+    allKeys.forEach(k => counts[k] = { ok: 0, maybe: 0, no: 0, total: 0 });
+    responses.forEach(r => {
+      allKeys.forEach(k => {
+        if (r.answers[k]) {
+          counts[k].total++;
+          if (r.answers[k] === '○') counts[k].ok++;
+          else if (r.answers[k] === '△') counts[k].maybe++;
+          else counts[k].no++;
+        }
+      });
+    });
+
+    // Find best slot(s) = max ○ count (tie-break by fewest ×)
+    const maxOk = Math.max(0, ...allKeys.map(k => counts[k].ok));
+    const bestKeys = new Set(
+      allKeys
+        .filter(k => counts[k].ok === maxOk && maxOk > 0)
+        .sort((a, b) => counts[a].no - counts[b].no)
+        .slice(0, 3)
+        .map(k => k)
+    );
+
+    // ── Build result table ──────────────────────────
+    let tableHtml = `<table class="result-table"><thead>`;
+
+    if (!isAllday) {
+      // Date header row (spanning slot columns)
+      tableHtml += `<tr><th rowspan="2" class="name-cell">名前</th>`;
+      event.dates.forEach(d => {
+        tableHtml += `<th colspan="${slots.length}" class="date-header">${formatDate(d)}</th>`;
+      });
+      tableHtml += `</tr><tr>`;
+      event.dates.forEach(() => {
+        slots.forEach(s => {
+          tableHtml += `<th>${formatSlot(event.slotType, s)}</th>`;
+        });
+      });
+      tableHtml += `</tr>`;
+    } else {
+      tableHtml += `<tr><th class="name-cell">名前</th>`;
+      event.dates.forEach(d => {
+        tableHtml += `<th class="date-header">${formatDate(d)}</th>`;
+      });
+      tableHtml += `</tr>`;
+    }
+    tableHtml += `</thead><tbody>`;
+
+    // Response rows
+    if (responses.length === 0) {
+      const colSpan = allKeys.length + 1;
+      tableHtml += `<tr><td colspan="${colSpan}" style="text-align:center;color:var(--gray-400);padding:1.5rem;">まだ回答がありません</td></tr>`;
+    } else {
+      responses.forEach(r => {
+        tableHtml += `<tr><td class="name-cell">${escHtml(r.memberName)}</td>`;
+        allKeys.forEach(k => {
+          const val = r.answers[k];
+          let cls = 'cell-empty', txt = '-';
+          if (val === '○') { cls = 'cell-ok'; txt = '○'; }
+          else if (val === '△') { cls = 'cell-maybe'; txt = '△'; }
+          else if (val === '×') { cls = 'cell-no'; txt = '×'; }
+          const bestCls = bestKeys.has(k) ? ' best-slot' : '';
+          tableHtml += `<td class="${cls}${bestCls}">${txt}</td>`;
+        });
+        tableHtml += `</tr>`;
+      });
+    }
+
+    // Summary row
+    tableHtml += `<tr class="summary-row"><td class="name-cell">集計</td>`;
+    allKeys.forEach(k => {
+      const c = counts[k];
+      const bestCls = bestKeys.has(k) ? ' best-slot' : '';
+      tableHtml += `<td class="${bestCls}" style="font-size:.78rem;padding:.3rem .2rem;">
+        <span class="count-ok">○${c.ok}</span>
+        <span class="count-maybe"> △${c.maybe}</span>
+        <span class="count-no"> ×${c.no}</span>
+      </td>`;
+    });
+    tableHtml += `</tr></tbody></table>`;
+
+    // Best candidates summary
+    let bestHtml = '';
+    if (responses.length > 0 && bestKeys.size > 0) {
+      const bestList = [...bestKeys].map(k => {
+        const { date, slot } = slot => {
+          if (event.slotType === 'allday') return { date: k, slot: null };
+          const [d, ...sp] = k.split('_');
+          return { date: d, slot: sp.join('_') };
+        };
+        // Parse key
+        let date, slot;
+        if (event.slotType === 'allday') { date = k; slot = null; }
+        else { const parts = k.split('_'); date = parts[0]; slot = parts.slice(1).join('_'); }
+        const label = slot ? `${formatDateLong(date)} ${formatSlot(event.slotType, slot)}` : formatDateLong(date);
+        return `<div style="display:flex;align-items:center;gap:.5rem;padding:.5rem 0;border-bottom:1px solid var(--gray-100);">
+          <span style="font-size:1.2rem;">🏆</span>
+          <span style="font-weight:600;">${label}</span>
+          <span class="badge badge-ok">○ ${counts[k].ok}人</span>
+          ${counts[k].maybe > 0 ? `<span class="badge badge-maybe">△ ${counts[k].maybe}人</span>` : ''}
+        </div>`;
+      });
+      bestHtml = `
+        <div class="card" style="border:2px solid var(--ok);background:var(--ok-light);">
+          <div class="card-title" style="color:#065f46;">✨ おすすめの日程（○が多い順）</div>
+          ${bestList.join('')}
+        </div>`;
+    }
+
+    document.getElementById('main').innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem;margin-bottom:1rem;">
+        <div>
+          <h2 style="font-size:1.2rem;font-weight:700;">${escHtml(event.title)}</h2>
+          ${event.description ? `<p style="color:var(--gray-500);font-size:.875rem;margin-top:.2rem;">${escHtml(event.description)}</p>` : ''}
+          <div style="margin-top:.4rem;">
+            <span class="badge badge-gray">${responses.length}人回答</span>
+            ${event.deadline ? `<span class="badge ${isDeadlinePassed(event.deadline) ? 'badge-no' : 'badge-maybe'}" style="margin-left:.4rem;">締切: ${event.deadline}</span>` : ''}
+          </div>
+        </div>
+        <a href="vote.html?eventId=${eventId}" class="btn btn-primary btn-sm">回答する</a>
+      </div>
+
+      ${bestHtml}
+
+      <div class="card" style="padding:1rem;">
+        <div class="card-title">📊 回答一覧</div>
+        <div style="overflow-x:auto;-webkit-overflow-scrolling:touch;">
+          ${tableHtml}
+        </div>
+        <div style="font-size:.75rem;color:var(--gray-400);margin-top:.5rem;">
+          ← 横にスクロールできます ／ 枠線付きのセルが最もおすすめの日程です
+        </div>
+      </div>
+
+      <div style="text-align:center;margin-top:1rem;margin-bottom:2rem;">
+        <button onclick="location.reload()" class="btn btn-secondary btn-sm">更新する</button>
+      </div>
+    `;
+  }
+
+  init();
+</script>
+</body>
+</html>
